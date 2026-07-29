@@ -30,7 +30,7 @@ On next startup, OpenCode will automatically install and load the plugin.
 
 ## Storage Format
 
-One file per session in `.opencode/sessions/YYYYMMDD_HHmmss.json`:
+One file per session in `.opencode/sessions/{sessionID}.json`:
 
 ```json
 {
