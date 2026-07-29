@@ -3,16 +3,6 @@ import { existsSync } from "fs";
 import { join } from "path";
 import type { SessionFile, Turn, SessionInfo, PermissionEvent } from "./types";
 
-function timestampPath(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  const hh = String(date.getHours()).padStart(2, "0");
-  const mm = String(date.getMinutes()).padStart(2, "0");
-  const ss = String(date.getSeconds()).padStart(2, "0");
-  return `${y}${m}${d}_${hh}${mm}${ss}.json`;
-}
-
 export class SessionStorage {
   private dir: string;
 
@@ -33,8 +23,7 @@ export class SessionStorage {
   }
 
   async create(info: SessionInfo): Promise<string> {
-    const created = new Date(info.createdAt);
-    const path = join(this.dir, timestampPath(created));
+    const path = this.filePath(info.id);
 
     const file: SessionFile = {
       _id: info.id,
