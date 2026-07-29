@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile, readdir, unlink } from "fs/promises";
+import { mkdir, readFile, writeFile, readdir } from "fs/promises";
 import { existsSync } from "fs";
 import { join } from "path";
 import type { SessionFile, Turn, SessionInfo, PermissionEvent } from "./types";
@@ -100,10 +100,5 @@ export class SessionStorage {
       .map(e => e.replace(/\.json$/, ""));
   }
 
-  async delete(sessionId: string): Promise<void> {
-    const path = this.filePath(sessionId);
-    if (existsSync(path)) {
-      await unlink(path);
-    }
-  }
+
 }
