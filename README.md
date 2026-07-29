@@ -1,0 +1,114 @@
+# opencode-session-store
+
+Persist all OpenCode session data to `.opencode/sessions/` as structured JSON files.
+
+Captures every message, tool call, sub-agent interaction, and permission prompt — so nothing is lost when sessions are compacted or the context window fills up.
+
+## Installation
+
+```json
+// .opencode/opencode.json
+{
+  "plugin": ["opencode-session-store"]
+}
+```
+
+On next startup, OpenCode will automatically install and load the plugin.
+
+## What It Captures
+
+| Data | Source |
+|---|---|
+| User prompts | `client.session.messages()` — diff-fetched on every event |
+| Assistant replies | same — `role: "assistant"` with text + reasoning + tool parts |
+| Tool calls & results | `type: "tool"` parts with input/output/error state |
+| Sub-agent tasks | `type: "subtask"` parts with agent name and prompt |
+| File attachments | `type: "file"` parts (images, documents, etc.) |
+| Permission dialogs | `permission.updated` / `permission.replied` events |
+| Compaction markers | `session.compacted` event — timestamp logged |
+| Sub-agent hierarchy | `session.created` with `parentID` — parent→child links stored |
+
+## Storage Format
+
+One file per session in `.opencode/sessions/YYYYMMDD_HHmmss.json`:
+
+```json
+{
+  "_id": "ses_abc123",
+  "title": "Fix auth bug",
+  "startedAt": "2026-07-29T10:28:32.000Z",
+  "updatedAt": "2026-07-29T10:46:36.000Z",
+  "compactedAt": null,
+  "parentId": null,
+  "subSessions": ["ses_child456"],
+  "turns": [
+    {
+      "role": "user",
+      "messageId": "msg_user_1",
+      "timestamp": "2026-07-29T10:28:32.000Z",
+      "parts": [{ "type": "text", "text": "Fix the auth bug in login.ts" }]
+    },
+    {
+      "role": "assistant",
+      "messageId": "msg_asst_1",
+      "timestamp": "2026-07-29T10:28:35.000Z",
+      "parts": [
+        { "type": "thinking", "text": "Let me look at the login code..." },
+        { "type": "text", "text": "I'll read the file first." },
+        {
+          "type": "tool",
+          "toolName": "read",
+          "toolInput": { "filePath": "src/login.ts" },
+          "toolOutput": "function login...",
+          "isError": false
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "messageId": "msg_asst_2",
+      "timestamp": "2026-07-29T10:28:45.000Z",
+      "parts": [
+        {
+          "type": "subtask",
+          "agent": "general",
+          "prompt": "Find similar auth patterns",
+          "description": "Search codebase for auth patterns"
+        }
+      ]
+    }
+  ],
+  "permissions": [
+    {
+      "type": "asked",
+      "timestamp": "2026-07-29T10:28:50.000Z",
+      "permission": "bash",
+      "command": "rm -rf /tmp/test",
+      "question": "Run this command?"
+    },
+    {
+      "type": "replied",
+      "timestamp": "2026-07-29T10:28:51.000Z",
+      "permission": "bash",
+      "allowed": false
+    }
+  ]
+}
+```
+
+## How It Works
+
+1. **On `session.created`**: creates the session file with metadata
+2. **On `session.updated` / `message.*`**: schedules a debounced sync (500ms)
+3. **On `session.compacted`**: marks compaction timestamp, does a full sync
+4. **On `permission.*`**: records permission prompts and user responses
+5. **On `tool.execute.after`**: triggers a sync to catch new tool results
+
+Each sync calls `client.session.messages()` and diffs against known message IDs, appending only new turns.
+
+## Events Handled
+
+- `session.created` / `session.updated` / `session.deleted` / `session.compacted`
+- `message.updated` / `message.part.updated` / `message.removed`
+- `permission.updated` / `permission.replied`
+- `tool.execute.after`
