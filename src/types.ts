@@ -40,6 +40,18 @@ export interface PermissionEvent {
   allowed?: boolean;
 }
 
+export interface IndexEntry {
+  id: string;
+  title: string;
+  startedAt: string;
+  updatedAt: string;
+  parentId: string | null;
+}
+
+export interface SessionIndex {
+  sessions: IndexEntry[];
+}
+
 export interface SessionInfo {
   id: string;
   title: string;

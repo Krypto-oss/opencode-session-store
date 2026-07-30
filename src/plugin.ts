@@ -25,6 +25,7 @@ export const SessionStorePlugin: Plugin = async ({ client, directory }) => {
   const recorder = new MessageRecorder(client as never, storage);
 
   await storage.ensureDir();
+  console.log("[opencode-session-store] plugin loaded, sessions dir:", directory);
 
   const syncTimers = new Map<string, ReturnType<typeof setTimeout>>();
 

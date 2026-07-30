@@ -96,6 +96,29 @@ One file per session in `.opencode/sessions/{sessionID}.json`:
 }
 ```
 
+## Index File
+
+A manifest of all sessions is kept at `.opencode/sessions/index.json`, sorted by
+`startedAt` ascending. This allows listing and ordering sessions chronologically
+without scanning the directory or loading every session file.
+
+```json
+{
+  "sessions": [
+    {
+      "id": "ses_abc123",
+      "title": "Fix auth bug",
+      "startedAt": "2026-07-29T10:28:32.000Z",
+      "updatedAt": "2026-07-29T10:46:36.000Z",
+      "parentId": null
+    }
+  ]
+}
+```
+
+The index is kept in sync automatically — entries are added on session creation
+and updated whenever session metadata changes.
+
 ## How It Works
 
 1. **On `session.created`**: creates the session file with metadata

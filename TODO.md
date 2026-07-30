@@ -1,6 +1,6 @@
 # TODO
 
-- [ ] #4 Add `index.json` — maintain a sorted manifest of all sessions so they can be listed chronologically without scanning the directory
+- [x] #4 Add `index.json` — maintain a sorted manifest of all sessions so they can be listed chronologically without scanning the directory
   - `src/types.ts`: add `IndexEntry` and `SessionIndex` interfaces
   - `src/storage.ts`: add `indexPath`, `loadIndex()`, `saveIndex()`, `updateIndex()` methods
   - Integrate `updateIndex()` into `create()`, `save()`, `markCompaction()`

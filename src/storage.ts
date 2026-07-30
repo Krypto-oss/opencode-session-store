@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile, readdir } from "fs/promises";
 import { existsSync } from "fs";
 import { join } from "path";
-import type { SessionFile, Turn, SessionInfo, PermissionEvent } from "./types";
+import type { SessionFile, Turn, SessionInfo, PermissionEvent, IndexEntry, SessionIndex } from "./types";
 
 export class SessionStorage {
   private dir: string;
@@ -22,6 +22,48 @@ export class SessionStorage {
     return existsSync(this.filePath(sessionId));
   }
 
+  private get indexPath(): string {
+    return join(this.dir, "index.json");
+  }
+
+  private toIndexEntry(file: SessionFile): IndexEntry {
+    return {
+      id: file._id,
+      title: file.title,
+      startedAt: file.startedAt,
+      updatedAt: file.updatedAt,
+      parentId: file.parentId,
+    };
+  }
+
+  async loadIndex(): Promise<SessionIndex> {
+    try {
+      const raw = await readFile(this.indexPath, "utf-8");
+      return JSON.parse(raw) as SessionIndex;
+    } catch {
+      return { sessions: [] };
+    }
+  }
+
+  async saveIndex(idx: SessionIndex): Promise<void> {
+    await writeFile(this.indexPath, JSON.stringify(idx, null, 2), "utf-8");
+  }
+
+  async updateIndex(sessionId: string): Promise<void> {
+    const file = await this.load(sessionId);
+    if (!file) return;
+    const idx = await this.loadIndex();
+    const entry = this.toIndexEntry(file);
+    const i = idx.sessions.findIndex(s => s.id === sessionId);
+    if (i >= 0) {
+      idx.sessions[i] = entry;
+    } else {
+      idx.sessions.push(entry);
+    }
+    idx.sessions.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+    await this.saveIndex(idx);
+  }
+
   async create(info: SessionInfo): Promise<string> {
     const path = this.filePath(info.id);
 
@@ -38,6 +80,7 @@ export class SessionStorage {
     };
 
     await writeFile(path, JSON.stringify(file, null, 2), "utf-8");
+    await this.updateIndex(info.id);
     return path;
   }
 
@@ -51,6 +94,16 @@ export class SessionStorage {
   async save(file: SessionFile): Promise<void> {
     const path = this.filePath(file._id);
     await writeFile(path, JSON.stringify(file, null, 2), "utf-8");
+    const idx = await this.loadIndex();
+    const entry = this.toIndexEntry(file);
+    const i = idx.sessions.findIndex(s => s.id === file._id);
+    if (i >= 0) {
+      idx.sessions[i] = entry;
+    } else {
+      idx.sessions.push(entry);
+    }
+    idx.sessions.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+    await this.saveIndex(idx);
   }
 
   async appendTurns(sessionId: string, newTurns: Turn[]): Promise<void> {
@@ -94,9 +147,18 @@ export class SessionStorage {
   }
 
   async listSessions(): Promise<string[]> {
+    const idx = await this.loadIndex();
+    if (idx.sessions.length > 0) {
+      const ids = idx.sessions.map(s => s.id);
+      const existing: string[] = [];
+      for (const id of ids) {
+        if (await this.exists(id)) existing.push(id);
+      }
+      return existing;
+    }
     const entries = await readdir(this.dir);
     return entries
-      .filter(e => e.endsWith(".json"))
+      .filter(e => e.endsWith(".json") && e !== "index.json")
       .map(e => e.replace(/\.json$/, ""));
   }
 

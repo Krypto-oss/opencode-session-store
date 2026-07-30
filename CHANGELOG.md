@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.1.0 — 2026-07-29
+
+- Added `index.json` manifest in `.opencode/sessions/` to track sessions
+  chronologically — entries are auto-synced on every create/save.
+  New types `IndexEntry` and `SessionIndex` in `src/types.ts`; new methods
+  `loadIndex()`, `saveIndex()`, `updateIndex()` in `src/storage.ts`.
+
+- Updated `listSessions()` to read from `index.json` with a directory-scan
+  fallback when the index is missing or empty.
+
+- Updated `README.md` to document `{sessionID}.json` file naming and the new
+  `index.json` manifest.
+
 ## v1.0.1 — 2026-07-29
 
 - Removed unused `delete()` method from `SessionStorage` to prevent accidental
