@@ -26,13 +26,21 @@ export class SessionStorage {
     return join(this.dir, "index.json");
   }
 
-  private toIndexEntry(file: SessionFile): IndexEntry {
+  private async toIndexEntry(file: SessionFile): Promise<IndexEntry> {
+    const children: IndexEntry[] = [];
+    for (const childId of file.subSessions) {
+      const child = await this.load(childId);
+      if (child) {
+        children.push(await this.toIndexEntry(child));
+      }
+    }
     return {
       id: file._id,
       title: file.title,
       startedAt: file.startedAt,
       updatedAt: file.updatedAt,
       parentId: file.parentId,
+      subSessions: children.length > 0 ? children : undefined,
     };
   }
 
@@ -53,7 +61,7 @@ export class SessionStorage {
     const file = await this.load(sessionId);
     if (!file) return;
     const idx = await this.loadIndex();
-    const entry = this.toIndexEntry(file);
+    const entry = await this.toIndexEntry(file);
     const i = idx.sessions.findIndex(s => s.id === sessionId);
     if (i >= 0) {
       idx.sessions[i] = entry;
@@ -95,7 +103,7 @@ export class SessionStorage {
     const path = this.filePath(file._id);
     await writeFile(path, JSON.stringify(file, null, 2), "utf-8");
     const idx = await this.loadIndex();
-    const entry = this.toIndexEntry(file);
+    const entry = await this.toIndexEntry(file);
     const i = idx.sessions.findIndex(s => s.id === file._id);
     if (i >= 0) {
       idx.sessions[i] = entry;

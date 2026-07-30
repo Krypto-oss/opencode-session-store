@@ -46,6 +46,7 @@ export interface IndexEntry {
   startedAt: string;
   updatedAt: string;
   parentId: string | null;
+  subSessions?: IndexEntry[];
 }
 
 export interface SessionIndex {
