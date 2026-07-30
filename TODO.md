@@ -1,5 +1,6 @@
 # TODO
 
+- [x] Fix streaming message capture — `syncSession()` now skips assistant turns with empty parts and backfills via `updateTurn()` once content arrives
 - [ ] Bootstrap `index.json` for existing sessions — scan `.opencode/sessions/` on first load and generate `index.json` if missing
 - [ ] Replace empty `catch {}` blocks with at least minimal warning logging so errors aren't silently swallowed
 - [ ] Add a basic smoke test — e.g. a standalone script that exercises `SessionStorage` against a temp directory

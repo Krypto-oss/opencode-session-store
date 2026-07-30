@@ -2,6 +2,7 @@
 
 ## v1.1.0 — 2026-07-30
 
+- Fixed streaming message capture — `syncSession()` no longer saves assistant turns with empty parts mid-stream. New `updateTurn()` in `src/storage.ts` backfills parts once streaming completes. Previously all assistant messages were captured with `parts: []` on first sync and never updated; now they are skipped until content arrives and retroactively filled via subsequent syncs.
 - Removed startup `console.log` diagnostic — plugins should not print to stdout on load.
 - Added `AGENTS.md` documenting project conventions (newest-first ordering, code style, plan/build mode workflow).
 - Removed task numbering (`#N`) from `TODO.md`; items marked `[-]` are obsolete and kept for reference.

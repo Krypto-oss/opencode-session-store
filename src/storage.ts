@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile, readdir } from "fs/promises";
 import { existsSync } from "fs";
 import { join } from "path";
-import type { SessionFile, Turn, SessionInfo, PermissionEvent, IndexEntry, SessionIndex } from "./types";
+import type { SessionFile, Turn, Part, SessionInfo, PermissionEvent, IndexEntry, SessionIndex } from "./types";
 
 export class SessionStorage {
   private dir: string;
@@ -112,6 +112,16 @@ export class SessionStorage {
     }
     idx.sessions.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
     await this.saveIndex(idx);
+  }
+
+  async updateTurn(sessionId: string, messageId: string, parts: Part[]): Promise<void> {
+    const file = await this.load(sessionId);
+    if (!file) return;
+    const idx = file.turns.findIndex(t => t.messageId === messageId);
+    if (idx === -1) return;
+    file.turns[idx].parts = parts;
+    file.updatedAt = new Date().toISOString();
+    await this.save(file);
   }
 
   async appendTurns(sessionId: string, newTurns: Turn[]): Promise<void> {

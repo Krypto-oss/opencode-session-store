@@ -181,10 +181,21 @@ export class MessageRecorder {
       const newTurns: Turn[] = [];
       for (const api of apiMessages) {
         const turn = this.toTurn(api);
-        if (turn && !knownIds.has(turn.messageId)) {
-          knownIds.add(turn.messageId);
-          newTurns.push(turn);
+        if (!turn) continue;
+
+        if (knownIds.has(turn.messageId)) {
+          if (turn.parts.length > 0) {
+            await this.storage.updateTurn(sessionId, turn.messageId, turn.parts);
+          }
+          continue;
         }
+
+        if (turn.parts.length === 0) {
+          continue;
+        }
+
+        knownIds.add(turn.messageId);
+        newTurns.push(turn);
       }
 
       if (newTurns.length > 0) {
