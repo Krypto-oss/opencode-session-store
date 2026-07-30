@@ -1,10 +1,10 @@
 # TODO
 
-- [x] #4 Add `index.json` — maintain a sorted manifest of all sessions so they can be listed chronologically without scanning the directory
-  - `src/types.ts`: add `IndexEntry` and `SessionIndex` interfaces
-  - `src/storage.ts`: add `indexPath`, `loadIndex()`, `saveIndex()`, `updateIndex()` methods
-  - Integrate `updateIndex()` into `create()`, `save()`, `markCompaction()`
-  - Update `listSessions()` to read from `index.json` with directory-scan fallback
-- [-] #3 Sub-agent sessions (parentID) — decide storage model: keep separate files linked by parentId/subSessions, nest within parent file, or use subdirectory
-- [x] #2 Prevent file deletion on TUI session deletion — remove unused `storage.delete()` method so session files can never be removed by accident
-- [x] #1 Save files as `{sessionID}.json` — fix `create()` in `src/storage.ts` to write to `this.filePath(info.id)` instead of `timestampPath`, then remove unused `timestampPath()` function and rename existing session files
+- [ ] Bootstrap `index.json` for existing sessions — scan `.opencode/sessions/` on first load and generate `index.json` if missing
+- [ ] Replace empty `catch {}` blocks with at least minimal warning logging so errors aren't silently swallowed
+- [ ] Add a basic smoke test — e.g. a standalone script that exercises `SessionStorage` against a temp directory
+- [-] Sub-agent sessions (parentID) — decide storage model: keep separate files linked by parentId/subSessions, nest within parent file, or use subdirectory
+- [x] Remove startup `console.log` diagnostic — the plugin no longer prints to stdout on load
+- [x] Add `index.json` — maintain a sorted manifest of all sessions so they can be listed chronologically without scanning the directory
+- [x] Prevent file deletion on TUI session deletion — remove unused `storage.delete()` method so session files can never be removed by accident
+- [x] Save files as `{sessionID}.json` — fix `create()` to write to `this.filePath(info.id)` instead of `timestampPath`, remove unused `timestampPath()` function
