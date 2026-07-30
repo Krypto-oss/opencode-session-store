@@ -1,6 +1,6 @@
 {
   "name": "opencode-session-store",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Persist all OpenCode session data to .opencode/sessions/ as structured JSON files",
   "type": "module",
   "main": "dist/index.js",
