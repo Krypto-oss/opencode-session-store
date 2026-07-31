@@ -8,6 +8,7 @@ export interface SessionFile {
   subSessions: string[];
   turns: Turn[];
   permissions: PermissionEvent[];
+  errors: SessionError[];
 }
 
 export interface Turn {
@@ -15,6 +16,23 @@ export interface Turn {
   messageId: string;
   timestamp: string;
   parts: Part[];
+  error?: TurnError;
+}
+
+export interface TurnError {
+  name: string;
+  message: string;
+  statusCode?: number;
+  isRetryable?: boolean;
+  type?: string;
+}
+
+export interface SessionError {
+  timestamp: string;
+  name: string;
+  message: string;
+  statusCode?: number;
+  sessionID?: string;
 }
 
 export interface Part {

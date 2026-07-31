@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile, readdir } from "fs/promises";
 import { existsSync } from "fs";
 import { join } from "path";
-import type { SessionFile, Turn, Part, SessionInfo, PermissionEvent, IndexEntry, SessionIndex } from "./types";
+import type { SessionFile, Turn, Part, SessionInfo, PermissionEvent, SessionError, TurnError, IndexEntry, SessionIndex } from "./types";
 
 export class SessionStorage {
   private dir: string;
@@ -85,6 +85,7 @@ export class SessionStorage {
       subSessions: [],
       turns: [],
       permissions: [],
+      errors: [],
     };
 
     await writeFile(path, JSON.stringify(file, null, 2), "utf-8");
@@ -114,12 +115,13 @@ export class SessionStorage {
     await this.saveIndex(idx);
   }
 
-  async updateTurn(sessionId: string, messageId: string, parts: Part[]): Promise<void> {
+  async updateTurn(sessionId: string, messageId: string, parts: Part[], error?: TurnError): Promise<void> {
     const file = await this.load(sessionId);
     if (!file) return;
     const idx = file.turns.findIndex(t => t.messageId === messageId);
     if (idx === -1) return;
     file.turns[idx].parts = parts;
+    if (error) file.turns[idx].error = error;
     file.updatedAt = new Date().toISOString();
     await this.save(file);
   }
@@ -144,6 +146,13 @@ export class SessionStorage {
     const file = await this.load(sessionId);
     if (!file) return;
     file.permissions.push(...events);
+    await this.save(file);
+  }
+
+  async appendError(sessionId: string, evt: SessionError): Promise<void> {
+    const file = await this.load(sessionId);
+    if (!file) return;
+    file.errors.push(evt);
     await this.save(file);
   }
 

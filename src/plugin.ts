@@ -95,6 +95,23 @@ export const SessionStorePlugin: Plugin = async ({ client, directory }) => {
             });
             break;
           }
+
+          case "session.error": {
+            const p = event.properties as Record<string, unknown>;
+            const err = p.error as
+              | { name?: string; message?: string; data?: { message?: string; statusCode?: number } }
+              | undefined;
+            if (err?.message || err?.data?.message) {
+              await recorder.recordError(id, {
+                timestamp: new Date().toISOString(),
+                name: err.name ?? "Error",
+                message: err.data?.message ?? err.message ?? "",
+                statusCode: err.data?.statusCode,
+                sessionID: id,
+              });
+            }
+            break;
+          }
         }
       } catch { /* swallow */ }
     },

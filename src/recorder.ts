@@ -1,5 +1,5 @@
 import type { SessionStorage } from "./storage";
-import type { Turn, Part, SessionInfo, PermissionEvent } from "./types";
+import type { Turn, Part, SessionInfo, PermissionEvent, SessionError, TurnError } from "./types";
 
 interface ApiPart {
   id?: string;
@@ -36,6 +36,16 @@ interface ApiMessage {
     summary?: boolean;
     parentID?: string;
     model?: { providerID?: string; modelID?: string };
+    error?: {
+      name?: string;
+      data?: {
+        message?: string;
+        statusCode?: number;
+        isRetryable?: boolean;
+        type?: string;
+        [k: string]: unknown;
+      };
+    };
     [k: string]: unknown;
   };
   parts?: ApiPart[];
@@ -107,6 +117,17 @@ export class MessageRecorder {
     return ids;
   }
 
+  private toTurnError(e: NonNullable<ApiMessage["info"]>["error"]): TurnError | undefined {
+    if (!e?.name && !e?.data?.message) return undefined;
+    return {
+      name: e.name ?? "Error",
+      message: e.data?.message ?? "",
+      statusCode: e.data?.statusCode,
+      isRetryable: e.data?.isRetryable,
+      type: e.data?.type,
+    };
+  }
+
   private toTurn(api: ApiMessage): Turn | null {
     if (!api.info?.id || !api.info?.role) return null;
 
@@ -115,12 +136,16 @@ export class MessageRecorder {
     const created = api.info.time?.created;
     const ts = created ? new Date(created).toISOString() : new Date().toISOString();
 
-    return {
+    const turn: Turn = {
       role: api.info.role as "user" | "assistant",
       messageId: api.info.id,
       timestamp: ts,
       parts,
     };
+    const error = this.toTurnError(api.info.error);
+    if (error) turn.error = error;
+
+    return turn;
   }
 
   async fetchSessionInfo(sessionId: string): Promise<SessionInfo | null> {
@@ -184,13 +209,13 @@ export class MessageRecorder {
         if (!turn) continue;
 
         if (knownIds.has(turn.messageId)) {
-          if (turn.parts.length > 0) {
-            await this.storage.updateTurn(sessionId, turn.messageId, turn.parts);
+          if (turn.parts.length > 0 || turn.error) {
+            await this.storage.updateTurn(sessionId, turn.messageId, turn.parts, turn.error);
           }
           continue;
         }
 
-        if (turn.parts.length === 0) {
+        if (turn.parts.length === 0 && !turn.error) {
           continue;
         }
 
@@ -213,5 +238,12 @@ export class MessageRecorder {
       await this.createSession(sessionId);
     }
     await this.storage.appendPermissions(sessionId, [evt]);
+  }
+
+  async recordError(sessionId: string, evt: SessionError): Promise<void> {
+    if (!(await this.storage.exists(sessionId))) {
+      await this.createSession(sessionId);
+    }
+    await this.storage.appendError(sessionId, evt);
   }
 }

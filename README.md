@@ -2,7 +2,7 @@
 
 Persist all OpenCode session data to `.opencode/sessions/` as structured JSON files.
 
-Captures every message, tool call, sub-agent interaction, and permission prompt — so nothing is lost when sessions are compacted or the context window fills up.
+Captures every message, tool call, sub-agent interaction, permission prompt, and model error — so nothing is lost when sessions are compacted or the context window fills up.
 
 ## Installation
 
@@ -25,6 +25,7 @@ On next startup, OpenCode will automatically install and load the plugin.
 | Sub-agent tasks | `type: "subtask"` parts with agent name and prompt |
 | File attachments | `type: "file"` parts (images, documents, etc.) |
 | Permission dialogs | `permission.updated` / `permission.replied` events |
+| Model/provider errors | `message.error` on turns + `session.error` events |
 | Compaction markers | `session.compacted` event — timestamp logged |
 | Sub-agent hierarchy | `session.created` with `parentID` — parent→child links stored |
 
@@ -76,6 +77,18 @@ One file per session in `.opencode/sessions/{sessionID}.json`:
           "description": "Search codebase for auth patterns"
         }
       ]
+    },
+    {
+      "role": "assistant",
+      "messageId": "msg_asst_3",
+      "timestamp": "2026-07-29T10:29:00.000Z",
+      "parts": [],
+      "error": {
+        "name": "APIError",
+        "message": "The latest version of this model is only available hosted in China and requires explicit opt in",
+        "statusCode": 403,
+        "isRetryable": false
+      }
     }
   ],
   "permissions": [
@@ -91,6 +104,15 @@ One file per session in `.opencode/sessions/{sessionID}.json`:
       "timestamp": "2026-07-29T10:28:51.000Z",
       "permission": "bash",
       "allowed": false
+    }
+  ],
+  "errors": [
+    {
+      "timestamp": "2026-07-29T10:29:00.000Z",
+      "name": "APIError",
+      "message": "The latest version of this model is only available hosted in China and requires explicit opt in",
+      "statusCode": 403,
+      "sessionID": "ses_abc123"
     }
   ]
 }
@@ -126,12 +148,13 @@ and updated whenever session metadata changes.
 3. **On `session.compacted`**: marks compaction timestamp, does a full sync
 4. **On `permission.*`**: records permission prompts and user responses
 5. **On `tool.execute.after`**: triggers a sync to catch new tool results
+6. **On `session.error`**: records model/provider failures to the session-level `errors` array
 
-Each sync calls `client.session.messages()` and diffs against known message IDs, appending only new turns.
+Each sync calls `client.session.messages()` and diffs against known message IDs, appending only new turns. Assistant turns that fail with an error are kept even when they have no content parts; the error is stored on the turn.
 
 ## Events Handled
 
-- `session.created` / `session.updated` / `session.deleted` / `session.compacted`
+- `session.created` / `session.updated` / `session.deleted` / `session.compacted` / `session.error`
 - `message.updated` / `message.part.updated` / `message.removed`
 - `permission.updated` / `permission.replied`
 - `tool.execute.after`

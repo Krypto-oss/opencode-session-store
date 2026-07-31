@@ -1,5 +1,6 @@
 # TODO
 
+- [x] Save model/provider error messages — assistant turns keep `error` from `message.error` even with empty parts; `session.error` events are recorded to a session-level `errors` array
 - [x] Fix streaming message capture — `syncSession()` now skips assistant turns with empty parts and backfills via `updateTurn()` once content arrives
 - [ ] Bootstrap `index.json` for existing sessions — scan `.opencode/sessions/` on first load and generate `index.json` if missing
 - [ ] Replace empty `catch {}` blocks with at least minimal warning logging so errors aren't silently swallowed

@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.2.0 — 2026-07-31
+
+- Added model/provider error capture — assistant turns that fail with an error (e.g. `APIError`) are now saved with the error attached to the turn, even when the reply has no content parts. Previously errored turns with empty parts were silently skipped.
+- Added `session.error` event handling — model/provider failures are recorded to a session-level `errors` array on the session file.
+- New types `TurnError` and `SessionError` in `src/types.ts`; new `errors` array on `SessionFile`; new `recordError()` in `src/recorder.ts` and `appendError()` in `src/storage.ts`; `updateTurn()` now also persists the turn's error.
+- Updated `README.md` with error capture documentation.
+
 ## v1.1.0 — 2026-07-30
 
 - Fixed streaming message capture — `syncSession()` no longer saves assistant turns with empty parts mid-stream. New `updateTurn()` in `src/storage.ts` backfills parts once streaming completes. Previously all assistant messages were captured with `parts: []` on first sync and never updated; now they are skipped until content arrives and retroactively filled via subsequent syncs.
