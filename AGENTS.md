@@ -9,7 +9,7 @@
 ## Code Style
 
 - **No debug output**: No `console.log`, `console.error`, `debugger` statements in source code. Startup diagnostics are considered debug output and must be removed.
-- **Error handling**: Do not use empty `catch {}` blocks. Always log a warning or handle the error gracefully.
+- **Error handling**: Do not use empty `catch {}` blocks. Always log a warning or handle the error gracefully. Runtime errors that must surface go to `.opencode/sessions/sync-errors.log` via `appendDiagnostic()` from `src/diagnostics.ts` — never to stdout/stderr.
 - **TypeScript**: Use strict types from `src/types.ts`. Prefer interfaces over type aliases.
 - **Async/await**: Use async/await consistently (no raw `.then()` chains).
 - **Naming**: camelCase for variables/methods, PascalCase for classes/interfaces, kebab-case for filenames.
@@ -27,6 +27,7 @@
 - `src/storage.ts` — file I/O for session JSON files and `index.json`.
 - `src/recorder.ts` — bridges OpenCode API and storage (message fetching, diffing).
 - `src/types.ts` — all TypeScript interfaces.
+- `src/diagnostics.ts` — diagnostics log (`appendDiagnostic()`), corruption detection and JSON cleanup helpers.
 
 ## Session Storage
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.2.1 — 2026-08-05
+
+- Fixed silent session data loss when a session file gets trailing NUL bytes (or stray control characters) appended — `SessionStorage.load()` now strips the corruption before parsing and returns `null` instead of throwing when the file is genuinely unreadable.
+- Added self-healing sync — if a session file is missing or unreadable, `syncSession()` rebuilds it from the authoritative `session.messages()` API data instead of failing silently forever.
+- Replaced every silent `catch {}` / `.catch(() => {})` with diagnostics logging to `.opencode/sessions/sync-errors.log` (sync failures, unreadable files, event-handler errors, session-info fetch failures). No console output.
+- Serialized per-session syncs with a promise-chain mutex so concurrent `syncSession()` calls can no longer interleave read-modify-write cycles (a candidate cause of the file corruption and a source of lost updates).
+- Added a startup corruption scan — on load the plugin detects existing NUL-padded session files and logs them, fingerprinting the writer (byte count, trailing NULs, other control chars) for triage.
+- New `src/diagnostics.ts` — diagnostics log initializer, corruption detection/cleanup helpers, and `appendDiagnostic()`.
+
 ## v1.2.0 — 2026-07-31
 
 - Added model/provider error capture — assistant turns that fail with an error (e.g. `APIError`) are now saved with the error attached to the turn, even when the reply has no content parts. Previously errored turns with empty parts were silently skipped.

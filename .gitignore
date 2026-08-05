@@ -1,3 +1,4 @@
 node_modules/
 dist/
 *.tsbuildinfo
+.opencode/sessions/sync-errors.log

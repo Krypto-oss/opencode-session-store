@@ -1,6 +1,7 @@
 import type { Plugin } from "@opencode-ai/plugin";
 import { SessionStorage } from "./storage";
 import { MessageRecorder } from "./recorder";
+import { initDiagnostics, appendDiagnostic } from "./diagnostics";
 
 function sessionId(event: { type: string; properties: Record<string, unknown> }): string | undefined {
   const p = event.properties;
@@ -21,10 +22,12 @@ function sessionInfo(event: { type: string; properties: Record<string, unknown> 
 }
 
 export const SessionStorePlugin: Plugin = async ({ client, directory }) => {
+  initDiagnostics(directory);
   const storage = new SessionStorage(directory);
   const recorder = new MessageRecorder(client as never, storage);
 
   await storage.ensureDir();
+  void storage.scanForCorruption().catch((err) => appendDiagnostic(`scanForCorruption failed: ${String(err)}`));
 
   const syncTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -34,13 +37,13 @@ export const SessionStorePlugin: Plugin = async ({ client, directory }) => {
     if (immediate) {
       if (existing) clearTimeout(existing);
       syncTimers.delete(sessionId);
-      recorder.syncSession(sessionId).catch(() => {});
+      recorder.syncSession(sessionId).catch((err) => appendDiagnostic(`sync failed for ${sessionId}: ${String(err)}`));
       return;
     }
     if (existing) return;
     const timer = setTimeout(() => {
       syncTimers.delete(sessionId);
-      recorder.syncSession(sessionId).catch(() => {});
+      recorder.syncSession(sessionId).catch((err) => appendDiagnostic(`sync failed for ${sessionId}: ${String(err)}`));
     }, 500);
     syncTimers.set(sessionId, timer);
   }
@@ -113,7 +116,9 @@ export const SessionStorePlugin: Plugin = async ({ client, directory }) => {
             break;
           }
         }
-      } catch { /* swallow */ }
+      } catch (err) {
+        await appendDiagnostic(`event handler failed for ${event.type}: ${String(err)}`);
+      }
     },
 
     "tool.execute.after": async (input) => {

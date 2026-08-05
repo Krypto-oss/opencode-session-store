@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile, readdir } from "fs/promises";
 import { existsSync } from "fs";
 import { join } from "path";
 import type { SessionFile, Turn, Part, SessionInfo, PermissionEvent, SessionError, TurnError, IndexEntry, SessionIndex } from "./types";
+import { cleanSessionJson, hasCorruption, corruptionSummary, appendDiagnostic } from "./diagnostics";
 
 export class SessionStorage {
   private dir: string;
@@ -97,7 +98,78 @@ export class SessionStorage {
     const path = this.filePath(sessionId);
     if (!existsSync(path)) return null;
     const raw = await readFile(path, "utf-8");
-    return JSON.parse(raw) as SessionFile;
+    if (hasCorruption(raw)) {
+      await appendDiagnostic(`corrupt session file ${sessionId}: ${corruptionSummary(raw)}`);
+    }
+    try {
+      return JSON.parse(cleanSessionJson(raw)) as SessionFile;
+    } catch (err) {
+      await appendDiagnostic(`unparseable session file ${sessionId}: ${String(err)}`);
+      return null;
+    }
+  }
+
+  async rebuildFile(
+    sessionId: string,
+    meta: { title: string; startedAt: string; parentId: string | null },
+    turns: Turn[],
+  ): Promise<void> {
+    const path = this.filePath(sessionId);
+    let raw = "";
+    try {
+      raw = await readFile(path, "utf-8");
+    } catch (err) {
+      await appendDiagnostic(`rebuildFile could not read ${sessionId}: ${String(err)}`);
+    }
+
+    let permissions: PermissionEvent[] = [];
+    let errors: SessionError[] = [];
+    let subSessions: string[] = [];
+    let compactedAt: string | null = null;
+    try {
+      const existing = JSON.parse(cleanSessionJson(raw)) as SessionFile;
+      permissions = existing.permissions ?? [];
+      errors = existing.errors ?? [];
+      subSessions = existing.subSessions ?? [];
+      compactedAt = existing.compactedAt ?? null;
+    } catch (err) {
+      await appendDiagnostic(`rebuildFile could not salvage ${sessionId}: ${String(err)}`);
+    }
+
+    const file: SessionFile = {
+      _id: sessionId,
+      title: meta.title,
+      startedAt: meta.startedAt,
+      updatedAt: new Date().toISOString(),
+      compactedAt,
+      parentId: meta.parentId,
+      subSessions,
+      turns,
+      permissions,
+      errors,
+    };
+    await this.save(file);
+  }
+
+  async scanForCorruption(): Promise<void> {
+    let entries: string[] = [];
+    try {
+      entries = await readdir(this.dir);
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (!entry.endsWith(".json") || entry === "index.json") continue;
+      let raw = "";
+      try {
+        raw = await readFile(join(this.dir, entry), "utf-8");
+      } catch {
+        continue;
+      }
+      if (hasCorruption(raw)) {
+        await appendDiagnostic(`corrupt session file ${entry}: ${corruptionSummary(raw)}`);
+      }
+    }
   }
 
   async save(file: SessionFile): Promise<void> {

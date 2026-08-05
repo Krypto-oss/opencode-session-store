@@ -158,3 +158,14 @@ Each sync calls `client.session.messages()` and diffs against known message IDs,
 - `message.updated` / `message.part.updated` / `message.removed`
 - `permission.updated` / `permission.replied`
 - `tool.execute.after`
+
+## Robustness
+
+- Session files are parsed leniently: trailing NUL bytes and stray control characters (corruption) are stripped before parsing, so a damaged file does not break the plugin.
+- If a session file is missing or unreadable, the next sync rebuilds it from the authoritative `session.messages()` API data instead of failing silently.
+- Per-session syncs are serialized so concurrent events cannot interleave read-modify-write cycles.
+- On startup the plugin scans existing session files and reports any corruption.
+
+## Diagnostics
+
+Sync failures and detected corruption are written to `.opencode/sessions/sync-errors.log` (one line per event, timestamped). The plugin never prints to stdout.

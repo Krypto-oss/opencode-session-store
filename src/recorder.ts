@@ -1,5 +1,6 @@
 import type { SessionStorage } from "./storage";
 import type { Turn, Part, SessionInfo, PermissionEvent, SessionError, TurnError } from "./types";
+import { appendDiagnostic } from "./diagnostics";
 
 interface ApiPart {
   id?: string;
@@ -63,6 +64,7 @@ export class MessageRecorder {
   private storage: SessionStorage;
   private knownIds: Map<string, Set<string>> = new Map();
   private sessionInfoCache: Map<string, SessionInfo> = new Map();
+  private syncLocks: Map<string, Promise<void>> = new Map();
 
   constructor(client: ApiClient, storage: SessionStorage) {
     this.client = client;
@@ -102,19 +104,6 @@ export class MessageRecorder {
     }
 
     return { type: "text", text: p.text ?? `[${t}]` };
-  }
-
-  private async known(sessionId: string): Promise<Set<string>> {
-    const cached = this.knownIds.get(sessionId);
-    if (cached) return cached;
-    return this.loadKnown(sessionId);
-  }
-
-  private async loadKnown(sessionId: string): Promise<Set<string>> {
-    const file = await this.storage.load(sessionId);
-    const ids = new Set(file?.turns.map(t => t.messageId) ?? []);
-    this.knownIds.set(sessionId, ids);
-    return ids;
   }
 
   private toTurnError(e: NonNullable<ApiMessage["info"]>["error"]): TurnError | undefined {
@@ -167,7 +156,10 @@ export class MessageRecorder {
       };
       this.sessionInfoCache.set(sessionId, info);
       return info;
-    } catch { return null; }
+    } catch (err) {
+      await appendDiagnostic(`fetchSessionInfo(${sessionId}) failed: ${String(err)}`);
+      return null;
+    }
   }
 
   async createSession(sessionId: string, extra?: { title?: string; parentId?: string | null; time?: { created?: number; updated?: number } }): Promise<void> {
@@ -198,35 +190,79 @@ export class MessageRecorder {
   }
 
   async syncSession(sessionId: string): Promise<void> {
-    try {
-      const result = await this.client.session.messages({ path: { id: sessionId } });
-      const apiMessages = result.data ?? [];
-      const knownIds = await this.known(sessionId);
+    const prev = this.syncLocks.get(sessionId) ?? Promise.resolve();
+    const run = prev.then(async () => {
+      try {
+        await this.syncSessionInner(sessionId);
+      } catch (err) {
+        await appendDiagnostic(`syncSession(${sessionId}) failed: ${String(err)}`);
+      }
+    });
+    this.syncLocks.set(sessionId, run);
+    run.then(() => {
+      if (this.syncLocks.get(sessionId) === run) this.syncLocks.delete(sessionId);
+    });
+    return run;
+  }
 
-      const newTurns: Turn[] = [];
-      for (const api of apiMessages) {
-        const turn = this.toTurn(api);
-        if (!turn) continue;
+  private async syncSessionInner(sessionId: string): Promise<void> {
+    const result = await this.client.session.messages({ path: { id: sessionId } });
+    const apiMessages = result.data ?? [];
 
-        if (knownIds.has(turn.messageId)) {
-          if (turn.parts.length > 0 || turn.error) {
-            await this.storage.updateTurn(sessionId, turn.messageId, turn.parts, turn.error);
-          }
-          continue;
+    const file = await this.storage.load(sessionId);
+    if (!file) {
+      await appendDiagnostic(`rebuilding session file for ${sessionId}: missing or unreadable`);
+      await this.rebuildSession(sessionId, apiMessages);
+      return;
+    }
+
+    const knownIds = new Set(file.turns.map(t => t.messageId));
+    this.knownIds.set(sessionId, knownIds);
+
+    const newTurns: Turn[] = [];
+    for (const api of apiMessages) {
+      const turn = this.toTurn(api);
+      if (!turn) continue;
+
+      if (knownIds.has(turn.messageId)) {
+        if (turn.parts.length > 0 || turn.error) {
+          await this.storage.updateTurn(sessionId, turn.messageId, turn.parts, turn.error);
         }
-
-        if (turn.parts.length === 0 && !turn.error) {
-          continue;
-        }
-
-        knownIds.add(turn.messageId);
-        newTurns.push(turn);
+        continue;
       }
 
-      if (newTurns.length > 0) {
-        await this.storage.appendTurns(sessionId, newTurns);
+      if (turn.parts.length === 0 && !turn.error) {
+        continue;
       }
-    } catch { /* next event will retry */ }
+
+      knownIds.add(turn.messageId);
+      newTurns.push(turn);
+    }
+
+    if (newTurns.length > 0) {
+      await this.storage.appendTurns(sessionId, newTurns);
+    }
+  }
+
+  private async rebuildSession(sessionId: string, apiMessages: ApiMessage[]): Promise<void> {
+    const turns: Turn[] = [];
+    for (const api of apiMessages) {
+      const turn = this.toTurn(api);
+      if (!turn) continue;
+      if (turn.parts.length === 0 && !turn.error) continue;
+      turns.push(turn);
+    }
+    const info = await this.fetchSessionInfo(sessionId);
+    await this.storage.rebuildFile(
+      sessionId,
+      {
+        title: info?.title ?? "",
+        startedAt: info?.createdAt ?? new Date().toISOString(),
+        parentId: info?.parentId ?? null,
+      },
+      turns,
+    );
+    this.knownIds.set(sessionId, new Set(turns.map(t => t.messageId)));
   }
 
   async markCompaction(sessionId: string): Promise<void> {
