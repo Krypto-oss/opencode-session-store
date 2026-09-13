@@ -1,5 +1,12 @@
 # TODO
 
+- [ ] Atomic durable saves — write session files and `index.json` via a `writeFileAtomic()` helper (`path.<pid>.<rand>.tmp` → `fsync` → `rename`) so a crash mid-write can never leave truncated/NUL-padded JSON; apply in `save()`, `saveIndex()`, and `create()` (JSON stays indented and human-readable)
+- [ ] Batch per-sync writes — rework `syncSessionInner()` to load the session once, apply all updated + new turns in memory, and call `save()` exactly once, instead of `updateTurn()` (load+save) per message, which currently does ~N full-file roundtrips per sync (e.g. 580 × 2.7 MB for the open session) plus N `index.json` rewrites
+- [ ] Harden `loadIndex()` — a read/parse error currently returns `{sessions:[]}` and the next `saveIndex()` then overwrites the manifest; rebuild from a directory scan or preserve the last-known-good index instead of clobbering
+- [ ] Cut sync trigger volume and write frequency — stop syncing on `message.part.updated`; sync on `message.updated`, `session.updated`, `session.compacted`, and `tool.execute.after`; raise the debounce from 500 ms to 3–5 s; add a per-session max-interval checkpoint (~30 s) so long turns still persist
+- [ ] Fix `hasCorruption()` in `src/diagnostics.ts` — the global `controlChars` regex with `.test()` carries `lastIndex` between calls, so a control char early in a later string can be missed (confirmed with a standalone check); use a non-global regex for the test and keep the global one only for `cleanSessionJson`
+- [ ] Bound sync memory/CPU — avoid re-mapping the full `session.messages()` history to parts on every sync (skip known/unchanged messages) so the 1 GB Pi doesn't repeatedly hold the whole history
+- Measure the I/O reduction: run the old vs. new sync path against a real large session file (e.g. `ses_f7042f...json`, 580 turns) with a stubbed API and count bytes written / `fsync` calls; sample `/sys/block/mmcblk0/stat` during a live turn
 - [x] Harden session file loading against corruption — `load()` strips trailing NUL bytes and stray control characters before `JSON.parse`; returns `null` (not throwing) when the file is genuinely unreadable
 - [x] Self-heal sync — `syncSession()` rebuilds a missing or unreadable session file from `session.messages()` so a corrupted file no longer freezes future writes
 - [x] Replace silent `catch {}` blocks — sync failures and corruption detections are logged to `.opencode/sessions/sync-errors.log`
