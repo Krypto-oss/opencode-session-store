@@ -1,5 +1,8 @@
 # TODO
 
+- [ ] Test against a live OpenCode V2 instance — verify event delivery, HTTP transcript fetch, pagination, and fallback behavior
+- [ ] Handle channel-specific registration files (`service-<channel>.json`) when `OPENCODE_CHANNEL` is set
+- [ ] Consider caching the server registration for the plugin lifetime instead of re-reading on first sync only
 - [ ] Atomic durable saves — write session files and `index.json` via a `writeFileAtomic()` helper (`path.<pid>.<rand>.tmp` → `fsync` → `rename`) so a crash mid-write can never leave truncated/NUL-padded JSON; apply in `save()`, `saveIndex()`, and `create()` (JSON stays indented and human-readable)
 - [ ] Batch per-sync writes — rework `syncSessionInner()` to load the session once, apply all updated + new turns in memory, and call `save()` exactly once, instead of `updateTurn()` (load+save) per message, which currently does ~N full-file roundtrips per sync (e.g. 580 × 2.7 MB for the open session) plus N `index.json` rewrites
 - [ ] Harden `loadIndex()` — a read/parse error currently returns `{sessions:[]}` and the next `saveIndex()` then overwrites the manifest; rebuild from a directory scan or preserve the last-known-good index instead of clobbering

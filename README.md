@@ -4,16 +4,27 @@ Persist all OpenCode session data to `.opencode/sessions/` as structured JSON fi
 
 Captures every message, tool call, sub-agent interaction, permission prompt, and model error — so nothing is lost when sessions are compacted or the context window fills up.
 
+> **OpenCode V2 only.** This is the V2 port of the plugin (v2.0.0+). V1 plugin implementations do not run in OpenCode V2. For the V1 version, see the v1.x releases.
+
 ## Installation
 
 ```json
 // .opencode/opencode.json
 {
-  "plugin": ["opencode-session-store"]
+  "plugins": ["opencode-session-store"]
 }
 ```
 
 On next startup, OpenCode will automatically install and load the plugin.
+
+### How transcript fetching works in V2
+
+OpenCode V2 plugins cannot read the full session transcript through the plugin API — `ctx.session.context()` only returns messages since the last compaction. This plugin works around that by:
+
+1. Reading the service registration file at `~/.local/state/opencode/service.json` (the same file the `opencode` CLI uses) to discover the running server's URL and password.
+2. Fetching the full paginated transcript from `GET /api/session/{id}/message` with HTTP Basic auth.
+
+If the registration file is unavailable (e.g. non-service mode), the plugin falls back to `ctx.session.context()` and logs a diagnostic — sessions that have been compacted will only capture post-compaction messages in that case.
 
 ## What It Captures
 
@@ -144,20 +155,19 @@ and updated whenever session metadata changes.
 ## How It Works
 
 1. **On `session.created`**: creates the session file with metadata
-2. **On `session.updated` / `message.*`**: schedules a debounced sync (500ms)
-3. **On `session.compacted`**: marks compaction timestamp, does a full sync
-4. **On `permission.*`**: records permission prompts and user responses
-5. **On `tool.execute.after`**: triggers a sync to catch new tool results
-6. **On `session.error`**: records model/provider failures to the session-level `errors` array
+2. **On `session.idle` / `session.renamed` / `session.metadata.updated`**: schedules a debounced sync (500ms)
+3. **On `session.compaction.ended`**: marks compaction timestamp, does a full sync
+4. **On `permission.asked` / `permission.replied`**: records permission prompts and user responses
+5. **On `ctx.tool.hook("execute.after")`**: triggers a sync to catch new tool results
+6. **On `session.execution.failed`**: records model/provider failures to the session-level `errors` array
 
-Each sync calls `client.session.messages()` and diffs against known message IDs, appending only new turns. Assistant turns that fail with an error are kept even when they have no content parts; the error is stored on the turn.
+Each sync fetches the full transcript from `GET /api/session/{id}/message` (paginated, via the service registration file) and diffs against known message IDs, appending only new turns. Assistant turns that fail with an error are kept even when they have no content parts; the error is stored on the turn.
 
 ## Events Handled
 
-- `session.created` / `session.updated` / `session.deleted` / `session.compacted` / `session.error`
-- `message.updated` / `message.part.updated` / `message.removed`
-- `permission.updated` / `permission.replied`
-- `tool.execute.after`
+- `session.created` / `session.renamed` / `session.metadata.updated` / `session.idle` / `session.deleted` / `session.compaction.ended` / `session.execution.failed`
+- `permission.asked` / `permission.replied`
+- `ctx.tool.hook("execute.after")`
 
 ## Robustness
 

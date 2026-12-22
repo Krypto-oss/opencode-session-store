@@ -1,130 +1,207 @@
-import type { Plugin } from "@opencode-ai/plugin";
+import { Plugin } from "@opencode/plugin";
 import { SessionStorage } from "./storage";
 import { MessageRecorder } from "./recorder";
+import type { SessionInfo, SessionMessageInfo, StructuredError } from "./types";
 import { initDiagnostics, appendDiagnostic } from "./diagnostics";
+import { discoverServer, fetchAllMessages, type ServerRegistration } from "./server";
 
-function sessionId(event: { type: string; properties: Record<string, unknown> }): string | undefined {
-  const p = event.properties;
-  if (p.sessionID) return p.sessionID as string;
-  const info = p.info as Record<string, unknown> | undefined;
-  if (info?.id) return info.id as string;
-  return undefined;
+interface V2SessionInfo {
+  id: string;
+  title?: string;
+  parentID?: string;
+  time: { created: number; updated: number };
 }
 
-function sessionInfo(event: { type: string; properties: Record<string, unknown> }) {
-  const info = event.properties.info as Record<string, unknown> | undefined;
-  const time = info?.time as Record<string, unknown> | undefined;
+function toSessionInfo(s: V2SessionInfo): SessionInfo {
   return {
-    title: (info?.title as string) ?? "",
-    parentId: (info?.parentID as string | undefined) ?? null,
-    time: time ? { created: time.created as number, updated: time.updated as number } : undefined,
+    id: s.id,
+    title: s.title ?? "",
+    createdAt: new Date(s.time.created).toISOString(),
+    updatedAt: new Date(s.time.updated).toISOString(),
+    parentId: s.parentID ?? null,
   };
 }
 
-export const SessionStorePlugin: Plugin = async ({ client, directory }) => {
-  initDiagnostics(directory);
-  const storage = new SessionStorage(directory);
-  const recorder = new MessageRecorder(client as never, storage);
-
-  await storage.ensureDir();
-  void storage.scanForCorruption().catch((err) => appendDiagnostic(`scanForCorruption failed: ${String(err)}`));
-
-  const syncTimers = new Map<string, ReturnType<typeof setTimeout>>();
-
-  function scheduleSync(sessionId: string, immediate = false): void {
-    if (!sessionId) return;
-    const existing = syncTimers.get(sessionId);
-    if (immediate) {
-      if (existing) clearTimeout(existing);
-      syncTimers.delete(sessionId);
-      recorder.syncSession(sessionId).catch((err) => appendDiagnostic(`sync failed for ${sessionId}: ${String(err)}`));
-      return;
-    }
-    if (existing) return;
-    const timer = setTimeout(() => {
-      syncTimers.delete(sessionId);
-      recorder.syncSession(sessionId).catch((err) => appendDiagnostic(`sync failed for ${sessionId}: ${String(err)}`));
-    }, 500);
-    syncTimers.set(sessionId, timer);
-  }
-
+function errorToSessionError(sessionID: string, err: StructuredError): {
+  timestamp: string;
+  name: string;
+  message: string;
+  statusCode?: number;
+  sessionID: string;
+} {
   return {
-    event: async ({ event }) => {
+    timestamp: new Date().toISOString(),
+    name: err.type,
+    message: err.message,
+    statusCode: err.status,
+    sessionID,
+  };
+}
+
+export default Plugin.define({
+  id: "session-store",
+  async setup(ctx) {
+    const directory = ctx.location.directory;
+    initDiagnostics(directory);
+    const storage = new SessionStorage(directory);
+
+    await storage.ensureDir();
+    void storage.scanForCorruption().catch((err) => appendDiagnostic(`scanForCorruption failed: ${String(err)}`));
+
+    let server: ServerRegistration | null = null;
+    let serverChecked = false;
+
+    async function getServer(): Promise<ServerRegistration | null> {
+      if (!serverChecked) {
+        serverChecked = true;
+        server = await discoverServer();
+        if (!server) {
+          await appendDiagnostic(
+            "server registration not found; full-transcript sync disabled. " +
+              "Is OpenCode running in service mode? Falling back to ctx.session.context().",
+          );
+        }
+      }
+      return server;
+    }
+
+    const fetchMessages = async (sessionId: string): Promise<SessionMessageInfo[]> => {
+      const srv = await getServer();
+      if (srv) {
+        return fetchAllMessages<SessionMessageInfo>(srv, sessionId);
+      }
+      const context = await ctx.session.context({ sessionID: sessionId });
+      return context as SessionMessageInfo[];
+    };
+
+    const getSession = async (sessionId: string): Promise<SessionInfo | null> => {
       try {
-        const id = sessionId(event);
-        if (!id) return;
+        const s = (await ctx.session.get({ sessionID: sessionId })) as unknown as V2SessionInfo;
+        return toSessionInfo(s);
+      } catch (err) {
+        await appendDiagnostic(`ctx.session.get(${sessionId}) failed: ${String(err)}`);
+        return null;
+      }
+    };
 
-        switch (event.type) {
-          case "session.created":
-            await recorder.createSession(id, sessionInfo(event));
-            break;
+    const recorder = new MessageRecorder(storage, fetchMessages, getSession);
 
-          case "session.updated":
-          case "message.updated":
-          case "message.part.updated":
-          case "message.removed":
-            scheduleSync(id);
-            break;
+    const syncTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-          case "session.deleted":
-            await recorder.syncSession(id);
-            break;
+    function scheduleSync(sessionId: string, immediate = false): void {
+      if (!sessionId) return;
+      const existing = syncTimers.get(sessionId);
+      if (immediate) {
+        if (existing) clearTimeout(existing);
+        syncTimers.delete(sessionId);
+        recorder.syncSession(sessionId).catch((err) => appendDiagnostic(`sync failed for ${sessionId}: ${String(err)}`));
+        return;
+      }
+      if (existing) return;
+      const timer = setTimeout(() => {
+        syncTimers.delete(sessionId);
+        recorder.syncSession(sessionId).catch((err) => appendDiagnostic(`sync failed for ${sessionId}: ${String(err)}`));
+      }, 500);
+      syncTimers.set(sessionId, timer);
+    }
 
-          case "session.compacted":
-            await recorder.markCompaction(id);
-            await recorder.syncSession(id);
-            break;
+    const controller = new AbortController();
 
-          case "permission.updated": {
-            const p = event.properties as Record<string, unknown>;
-            const pattern = p.pattern;
-            await recorder.recordPermission(id, {
-              type: "asked",
-              timestamp: new Date().toISOString(),
-              permission: (p.type as string) ?? "",
-              command: Array.isArray(pattern) ? (pattern as string[]).join(" ") : (pattern as string) ?? "",
-              question: (p.title as string) ?? "",
-            });
-            break;
-          }
+    void (async () => {
+      try {
+        for await (const event of ctx.event.subscribe({
+          types: [
+            "session.created",
+            "session.renamed",
+            "session.metadata.updated",
+            "session.idle",
+            "session.deleted",
+            "session.compaction.ended",
+            "permission.asked",
+            "permission.replied",
+            "session.execution.failed",
+          ],
+          signal: controller.signal,
+        })) {
+          try {
+            const data = (event as { data?: Record<string, unknown> }).data ?? {};
+            const id = data.sessionID as string | undefined;
+            if (!id) continue;
 
-          case "permission.replied": {
-            const p = event.properties as Record<string, unknown>;
-            await recorder.recordPermission(id, {
-              type: "replied",
-              timestamp: new Date().toISOString(),
-              permission: "",
-              allowed: (p.response as string) === "allow",
-            });
-            break;
-          }
+            switch (event.type) {
+              case "session.created": {
+                await recorder.createSession(id, {
+                  title: data.title as string | undefined,
+                  parentId: (data.parentID as string | undefined) ?? null,
+                });
+                break;
+              }
 
-          case "session.error": {
-            const p = event.properties as Record<string, unknown>;
-            const err = p.error as
-              | { name?: string; message?: string; data?: { message?: string; statusCode?: number } }
-              | undefined;
-            if (err?.message || err?.data?.message) {
-              await recorder.recordError(id, {
-                timestamp: new Date().toISOString(),
-                name: err.name ?? "Error",
-                message: err.data?.message ?? err.message ?? "",
-                statusCode: err.data?.statusCode,
-                sessionID: id,
-              });
+              case "session.renamed":
+              case "session.metadata.updated":
+              case "session.idle":
+                scheduleSync(id);
+                break;
+
+              case "session.deleted":
+                await recorder.syncSession(id);
+                break;
+
+              case "session.compaction.ended":
+                await recorder.markCompaction(id);
+                await recorder.syncSession(id);
+                break;
+
+              case "permission.asked": {
+                await recorder.recordPermission(id, {
+                  type: "asked",
+                  timestamp: new Date().toISOString(),
+                  permission: (data.action as string) ?? "",
+                  command: Array.isArray(data.resources) ? (data.resources as string[]).join(" ") : undefined,
+                  question: (data.message as string | undefined) ?? "",
+                });
+                break;
+              }
+
+              case "permission.replied": {
+                await recorder.recordPermission(id, {
+                  type: "replied",
+                  timestamp: new Date().toISOString(),
+                  permission: "",
+                  allowed: data.reply === "once" || data.reply === "always",
+                });
+                break;
+              }
+
+              case "session.execution.failed": {
+                const err = data.error as StructuredError | undefined;
+                if (err?.message) {
+                  await recorder.recordError(id, errorToSessionError(id, err));
+                }
+                break;
+              }
             }
-            break;
+          } catch (err) {
+            await appendDiagnostic(`event handler failed for ${(event as { type: string }).type}: ${String(err)}`);
           }
         }
       } catch (err) {
-        await appendDiagnostic(`event handler failed for ${event.type}: ${String(err)}`);
+        if (!controller.signal.aborted) {
+          await appendDiagnostic(`event subscription failed: ${String(err)}`);
+        }
       }
-    },
+    })();
 
-    "tool.execute.after": async (input) => {
-      if (input.sessionID) {
-        scheduleSync(input.sessionID);
+    await ctx.tool.hook("execute.after", (event) => {
+      if (event.sessionID) {
+        scheduleSync(event.sessionID);
       }
-    },
-  };
-};
+    });
+
+    return () => {
+      controller.abort();
+      for (const timer of syncTimers.values()) clearTimeout(timer);
+      syncTimers.clear();
+    };
+  },
+});

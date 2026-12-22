@@ -1,168 +1,137 @@
 import type { SessionStorage } from "./storage";
-import type { Turn, Part, SessionInfo, PermissionEvent, SessionError, TurnError } from "./types";
+import type {
+  Turn,
+  Part,
+  SessionInfo,
+  PermissionEvent,
+  SessionError,
+  TurnError,
+  SessionMessageInfo,
+  SessionMessageUser,
+  SessionMessageAssistant,
+  SessionMessageCompaction,
+  SessionMessageIdle,
+  AssistantContent,
+  StructuredError,
+} from "./types";
 import { appendDiagnostic } from "./diagnostics";
 
-interface ApiPart {
-  id?: string;
-  type?: string;
-  text?: string;
-  tool?: string;
-  state?: {
-    status?: string;
-    input?: Record<string, unknown>;
-    output?: string;
-    error?: string;
-    title?: string;
-    time?: { start?: number; end?: number };
-    [k: string]: unknown;
+export type FetchMessages = (sessionId: string) => Promise<SessionMessageInfo[]>;
+export type GetSession = (sessionId: string) => Promise<SessionInfo | null>;
+
+function toTurnError(e: StructuredError | undefined): TurnError | undefined {
+  if (!e) return undefined;
+  return {
+    name: e.type,
+    message: e.message,
+    statusCode: e.status,
+    isRetryable: e.retryAfterMs !== undefined,
+    type: e.type,
   };
-  agent?: string;
-  prompt?: string;
-  description?: string;
-  fileName?: string;
-  mime?: string;
-  [k: string]: unknown;
 }
 
-interface ApiMessage {
-  info?: {
-    id?: string;
-    sessionID?: string;
-    role?: string;
-    time?: { created?: number; completed?: number };
-    modelID?: string;
-    providerID?: string;
-    mode?: string;
-    agent?: string;
-    summary?: boolean;
-    parentID?: string;
-    model?: { providerID?: string; modelID?: string };
-    error?: {
-      name?: string;
-      data?: {
-        message?: string;
-        statusCode?: number;
-        isRetryable?: boolean;
-        type?: string;
-        [k: string]: unknown;
-      };
+function toolPart(content: Extract<AssistantContent, { type: "tool" }>): Part {
+  const s = content.state;
+  const completed = s.status === "completed";
+  const errored = s.status === "error";
+  let toolOutput: string | undefined;
+  if (completed) {
+    toolOutput = s.content
+      .map((c) => (c.type === "text" ? c.text : `[${c.type} content]`))
+      .join("\n");
+  } else if (errored) {
+    toolOutput = s.error.message;
+  }
+  return {
+    type: "tool",
+    toolName: content.name,
+    toolInput: s.input ?? {},
+    toolOutput,
+    isError: errored,
+  };
+}
+
+function contentToPart(c: AssistantContent): Part {
+  if (c.type === "text") return { type: "text", text: c.text };
+  if (c.type === "reasoning") return { type: "thinking", text: c.text };
+  return toolPart(c);
+}
+
+function userToTurn(msg: SessionMessageUser): Turn {
+  const parts: Part[] = [{ type: "text", text: msg.text }];
+  return {
+    role: "user",
+    messageId: msg.id,
+    timestamp: new Date(msg.time.created).toISOString(),
+    parts,
+  };
+}
+
+function assistantToTurn(msg: SessionMessageAssistant): Turn {
+  const parts: Part[] = msg.content.map((c) => contentToPart(c));
+  const turn: Turn = {
+    role: "assistant",
+    messageId: msg.id,
+    timestamp: new Date(msg.time.created).toISOString(),
+    parts,
+  };
+  const error = toTurnError(msg.error);
+  if (error) turn.error = error;
+  return turn;
+}
+
+function toTurn(msg: SessionMessageInfo): Turn | null {
+  if (msg.type === "user") return userToTurn(msg);
+  if (msg.type === "assistant") return assistantToTurn(msg);
+  if (msg.type === "synthetic") {
+    return {
+      role: "user",
+      messageId: msg.id,
+      timestamp: new Date(msg.time.created).toISOString(),
+      parts: [{ type: "text", text: msg.text }],
     };
-    [k: string]: unknown;
-  };
-  parts?: ApiPart[];
+  }
+  return null;
 }
 
-interface ApiClient {
-  session: {
-    get: (params: { path: { id: string } }) => Promise<{ data?: Record<string, unknown>; error?: unknown }>;
-    messages: (params: { path: { id: string } }) => Promise<{ data?: ApiMessage[] }>;
+function idleToError(msg: SessionMessageIdle, sessionID: string): SessionError | null {
+  if (!msg.error) return null;
+  const e = toTurnError(msg.error);
+  if (!e) return null;
+  return {
+    timestamp: new Date(msg.time.created).toISOString(),
+    name: e.name,
+    message: e.message,
+    statusCode: e.statusCode,
+    sessionID,
   };
 }
 
 export class MessageRecorder {
-  private client: ApiClient;
   private storage: SessionStorage;
-  private knownIds: Map<string, Set<string>> = new Map();
+  private fetchMessages: FetchMessages;
+  private getSession: GetSession;
   private sessionInfoCache: Map<string, SessionInfo> = new Map();
   private syncLocks: Map<string, Promise<void>> = new Map();
 
-  constructor(client: ApiClient, storage: SessionStorage) {
-    this.client = client;
+  constructor(storage: SessionStorage, fetchMessages: FetchMessages, getSession: GetSession) {
     this.storage = storage;
-  }
-
-  private toPart(p: ApiPart): Part {
-    const t = p.type ?? "text";
-
-    if (t === "text") {
-      return { type: "text", text: p.text ?? "" };
-    }
-
-    if (t === "reasoning") {
-      return { type: "thinking", text: p.text ?? "" };
-    }
-
-    if (t === "tool") {
-      const s = p.state;
-      const completed = s?.status === "completed";
-      const errored = s?.status === "error";
-      return {
-        type: "tool",
-        toolName: p.tool ?? "",
-        toolInput: s?.input ?? {},
-        toolOutput: completed ? (s?.output ?? "") : errored ? (s?.error ?? "") : undefined,
-        isError: errored,
-      };
-    }
-
-    if (t === "file") {
-      return { type: "file", fileName: p.fileName, mime: p.mime, text: p.text };
-    }
-
-    if (t === "subtask") {
-      return { type: "subtask", agent: p.agent, prompt: p.prompt, description: p.description };
-    }
-
-    return { type: "text", text: p.text ?? `[${t}]` };
-  }
-
-  private toTurnError(e: NonNullable<ApiMessage["info"]>["error"]): TurnError | undefined {
-    if (!e?.name && !e?.data?.message) return undefined;
-    return {
-      name: e.name ?? "Error",
-      message: e.data?.message ?? "",
-      statusCode: e.data?.statusCode,
-      isRetryable: e.data?.isRetryable,
-      type: e.data?.type,
-    };
-  }
-
-  private toTurn(api: ApiMessage): Turn | null {
-    if (!api.info?.id || !api.info?.role) return null;
-
-    const parts: Part[] = (api.parts ?? []).map(p => this.toPart(p));
-
-    const created = api.info.time?.created;
-    const ts = created ? new Date(created).toISOString() : new Date().toISOString();
-
-    const turn: Turn = {
-      role: api.info.role as "user" | "assistant",
-      messageId: api.info.id,
-      timestamp: ts,
-      parts,
-    };
-    const error = this.toTurnError(api.info.error);
-    if (error) turn.error = error;
-
-    return turn;
+    this.fetchMessages = fetchMessages;
+    this.getSession = getSession;
   }
 
   async fetchSessionInfo(sessionId: string): Promise<SessionInfo | null> {
     const cached = this.sessionInfoCache.get(sessionId);
     if (cached) return cached;
-
-    try {
-      const result = await this.client.session.get({ path: { id: sessionId } });
-      const d = result.data;
-      if (!d || !d.id) return null;
-
-      const t = d.time as { created?: number; updated?: number } | undefined;
-      const info: SessionInfo = {
-        id: d.id as string,
-        title: (d.title as string) ?? "",
-        createdAt: t?.created ? new Date(t.created).toISOString() : new Date().toISOString(),
-        updatedAt: t?.updated ? new Date(t.updated).toISOString() : new Date().toISOString(),
-        parentId: (d.parentID as string | undefined) ?? null,
-      };
-      this.sessionInfoCache.set(sessionId, info);
-      return info;
-    } catch (err) {
-      await appendDiagnostic(`fetchSessionInfo(${sessionId}) failed: ${String(err)}`);
-      return null;
-    }
+    const info = await this.getSession(sessionId);
+    if (info) this.sessionInfoCache.set(sessionId, info);
+    return info;
   }
 
-  async createSession(sessionId: string, extra?: { title?: string; parentId?: string | null; time?: { created?: number; updated?: number } }): Promise<void> {
+  async createSession(
+    sessionId: string,
+    extra?: { title?: string; parentId?: string | null; time?: { created?: number; updated?: number } },
+  ): Promise<void> {
     if (await this.storage.exists(sessionId)) return;
 
     const info: SessionInfo = {
@@ -175,14 +144,12 @@ export class MessageRecorder {
 
     this.sessionInfoCache.set(sessionId, info);
     await this.storage.create(info);
-    this.knownIds.set(sessionId, new Set());
 
     if (info.parentId) {
       const parentInfo = await this.fetchSessionInfo(info.parentId);
       if (parentInfo) {
         if (!(await this.storage.exists(info.parentId))) {
           await this.storage.create(parentInfo);
-          this.knownIds.set(info.parentId, new Set());
         }
         await this.storage.addSubSession(info.parentId, sessionId);
       }
@@ -206,8 +173,7 @@ export class MessageRecorder {
   }
 
   private async syncSessionInner(sessionId: string): Promise<void> {
-    const result = await this.client.session.messages({ path: { id: sessionId } });
-    const apiMessages = result.data ?? [];
+    const apiMessages = await this.fetchMessages(sessionId);
 
     const file = await this.storage.load(sessionId);
     if (!file) {
@@ -216,12 +182,25 @@ export class MessageRecorder {
       return;
     }
 
-    const knownIds = new Set(file.turns.map(t => t.messageId));
-    this.knownIds.set(sessionId, knownIds);
+    const knownIds = new Set(file.turns.map((t) => t.messageId));
 
     const newTurns: Turn[] = [];
-    for (const api of apiMessages) {
-      const turn = this.toTurn(api);
+    for (const msg of apiMessages) {
+      if (msg.type === "compaction") {
+        if (msg.status === "completed" && !file.compactedAt) {
+          await this.storage.markCompaction(sessionId);
+        }
+        continue;
+      }
+      if (msg.type === "idle") {
+        const err = idleToError(msg, sessionId);
+        if (err && !file.errors.some((e) => e.timestamp === err.timestamp && e.name === err.name && e.message === err.message)) {
+          await this.storage.appendError(sessionId, err);
+        }
+        continue;
+      }
+
+      const turn = toTurn(msg);
       if (!turn) continue;
 
       if (knownIds.has(turn.messageId)) {
@@ -231,9 +210,7 @@ export class MessageRecorder {
         continue;
       }
 
-      if (turn.parts.length === 0 && !turn.error) {
-        continue;
-      }
+      if (turn.parts.length === 0 && !turn.error) continue;
 
       knownIds.add(turn.messageId);
       newTurns.push(turn);
@@ -244,10 +221,10 @@ export class MessageRecorder {
     }
   }
 
-  private async rebuildSession(sessionId: string, apiMessages: ApiMessage[]): Promise<void> {
+  private async rebuildSession(sessionId: string, apiMessages: SessionMessageInfo[]): Promise<void> {
     const turns: Turn[] = [];
-    for (const api of apiMessages) {
-      const turn = this.toTurn(api);
+    for (const msg of apiMessages) {
+      const turn = toTurn(msg);
       if (!turn) continue;
       if (turn.parts.length === 0 && !turn.error) continue;
       turns.push(turn);
@@ -262,7 +239,6 @@ export class MessageRecorder {
       },
       turns,
     );
-    this.knownIds.set(sessionId, new Set(turns.map(t => t.messageId)));
   }
 
   async markCompaction(sessionId: string): Promise<void> {
