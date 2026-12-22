@@ -194,9 +194,7 @@ export class MessageRecorder {
       }
       if (msg.type === "idle") {
         const err = idleToError(msg, sessionId);
-        if (err && !file.errors.some((e) => e.timestamp === err.timestamp && e.name === err.name && e.message === err.message)) {
-          await this.storage.appendError(sessionId, err);
-        }
+        if (err) await this.recordError(sessionId, err);
         continue;
       }
 
@@ -255,6 +253,10 @@ export class MessageRecorder {
   async recordError(sessionId: string, evt: SessionError): Promise<void> {
     if (!(await this.storage.exists(sessionId))) {
       await this.createSession(sessionId);
+    }
+    const file = await this.storage.load(sessionId);
+    if (file?.errors.some((e) => e.name === evt.name && e.message === evt.message && e.sessionID === evt.sessionID)) {
+      return;
     }
     await this.storage.appendError(sessionId, evt);
   }

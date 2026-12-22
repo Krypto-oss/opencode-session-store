@@ -120,6 +120,9 @@ export default Plugin.define({
             "permission.asked",
             "permission.replied",
             "session.execution.failed",
+            "session.execution.succeeded",
+            "session.step.ended",
+            "session.step.failed",
           ],
           signal: controller.signal,
         })) {
@@ -139,8 +142,11 @@ export default Plugin.define({
 
               case "session.renamed":
               case "session.metadata.updated":
-              case "session.idle":
                 scheduleSync(id);
+                break;
+
+              case "session.idle":
+                await recorder.syncSession(id);
                 break;
 
               case "session.deleted":
@@ -178,8 +184,18 @@ export default Plugin.define({
                 if (err?.message) {
                   await recorder.recordError(id, errorToSessionError(id, err));
                 }
+                await recorder.syncSession(id);
                 break;
               }
+
+              case "session.execution.succeeded":
+                await recorder.syncSession(id);
+                break;
+
+              case "session.step.ended":
+              case "session.step.failed":
+                scheduleSync(id);
+                break;
             }
           } catch (err) {
             await appendDiagnostic(`event handler failed for ${(event as { type: string }).type}: ${String(err)}`);
