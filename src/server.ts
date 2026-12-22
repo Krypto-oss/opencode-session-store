@@ -49,8 +49,12 @@ export async function fetchMessagePage<T>(
   cursor?: string,
   limit = 100,
 ): Promise<MessagePage<T>> {
-  const params = new URLSearchParams({ limit: String(limit), order: "asc" });
-  if (cursor) params.set("cursor", cursor);
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (cursor) {
+    params.set("cursor", cursor);
+  } else {
+    params.set("order", "asc");
+  }
   const res = await fetch(`${server.url}/api/session/${sessionID}/message?${params}`, {
     headers: { authorization: authHeader(server) },
   });
