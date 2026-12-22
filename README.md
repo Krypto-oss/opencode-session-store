@@ -8,14 +8,50 @@ Captures every message, tool call, sub-agent interaction, permission prompt, and
 
 ## Installation
 
+OpenCode V2 loads plugins per project **Location**. A plugin enabled globally activates independently in every project, and this plugin stores session data in each project's own `.opencode/sessions/` directory — so one global install covers all your projects.
+
+### Option 1: Global auto-discovery (recommended)
+
+Place the plugin in the global config directory. OpenCode auto-discovers `.ts`/`.js` files and package directories there — no `opencode.json` entry needed:
+
+```sh
+git clone https://github.com/Krypto-oss/opencode-session-store ~/.config/opencode/plugins/opencode-session-store
+cd ~/.config/opencode/plugins/opencode-session-store
+bun install && bun run build
+```
+
+Restart OpenCode. The plugin loads in every project and stores to `<project>/.opencode/sessions/`.
+
+### Option 2: Global config entry
+
+Add an absolute path to the global config:
+
+```jsonc title="~/.config/opencode/opencode.jsonc"
+{
+  "plugins": ["/absolute/path/to/opencode-session-store"]
+}
+```
+
+### Option 3: npm package (once published)
+
+```sh
+opencode plugin add opencode-session-store
+opencode plugin list
+```
+
+### Option 4: Project-local
+
+For a single project only, place the plugin in the project's `.opencode/plugins/` directory (auto-discovered), or add it to the project's `.opencode/opencode.json`:
+
 ```json
-// .opencode/opencode.json
 {
   "plugins": ["opencode-session-store"]
 }
 ```
 
-On next startup, OpenCode will automatically install and load the plugin.
+### Storage location
+
+Session data is always stored in the **project's** `.opencode/sessions/` directory (the directory of the Location the plugin instance loaded for), regardless of whether the plugin was enabled globally or locally. Each project gets its own independent session files and `index.json`.
 
 ### How transcript fetching works in V2
 
