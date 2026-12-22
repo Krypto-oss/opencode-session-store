@@ -1,5 +1,18 @@
 # Changelog
 
+## v2.0.0 — 2026-12-22
+
+- **OpenCode V2 support** — ported to the V2 plugin API (`@opencode/plugin`, `Plugin.define` with `setup(ctx)`). V1 plugin implementations do not run in OpenCode V2; this release replaces the V1 implementation entirely.
+- **New entrypoint** — `index.ts` now default-exports `Plugin.define({ id: "session-store", setup(ctx) })` instead of the V1 `{ id, server }` object.
+- **Event subscription** — the V1 `event` hook is replaced by `ctx.event.subscribe()` with an `AbortController` cleanup returned from `setup()`.
+- **Tool hook** — `"tool.execute.after"` is now `ctx.tool.hook("execute.after", ...)`.
+- **Full-transcript fetch via HTTP (B2)** — V2 plugins cannot read the full session transcript through the plugin API (`ctx.session.context()` only returns messages since the last compaction). The plugin now discovers the running server from the service registration file (`~/.local/state/opencode/service.json`, the same file the `opencode` CLI uses) and fetches the full paginated transcript from `GET /api/session/{id}/message` with Basic auth. Falls back to `ctx.session.context()` if the registration file is unavailable.
+- **V2 message model** — new types in `src/types.ts` for the V2 `SessionMessageInfo` union (user, assistant, compaction, idle, synthetic, system, shell, skill, agent-switched, model-switched, location-switched). Assistant `content` arrays map to parts: `text` → text, `reasoning` → thinking, `tool` → tool.
+- **V2 event names** — `session.compacted` → `session.compaction.ended`, `message.*` → `session.idle` (turn completion), `permission.updated` → `permission.asked`, `session.error` → `session.execution.failed` + message-level errors.
+- **New `src/server.ts`** — service registration discovery and paginated HTTP message fetching.
+- **Storage format unchanged** — `.opencode/sessions/{sessionID}.json` and `index.json` keep the same shape, so existing stored sessions remain readable.
+- **Config change for users** — `opencode.json` key `plugin` → `plugins` (handled automatically by OpenCode V2's config normalization).
+
 ## v1.2.1 — 2026-08-05
 
 - Fixed silent session data loss when a session file gets trailing NUL bytes (or stray control characters) appended — `SessionStorage.load()` now strips the corruption before parsing and returns `null` instead of throwing when the file is genuinely unreadable.
